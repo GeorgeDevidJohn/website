@@ -70,7 +70,7 @@ export function Hero() {
 
     // Keep it out of the way on smaller screens (common for fixed mobile UI),
     // but nudge slightly lower on desktop.
-    const marginBottom = vw < 640 ? 84 : 16
+    const marginBottom = vw < 640 ? 74 : 16
     const marginRight = 24
 
     const left = Math.max(marginRight, vw - floatingWidth - marginRight)
