@@ -1,7 +1,7 @@
 "use client"
 
-import Image from "next/image"
-import { ArrowDownRight, MapPin } from "lucide-react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { ArrowDownRight, MapPin, Volume2, VolumeX } from "lucide-react"
 import { motion } from "framer-motion"
 
 const fadeUp = {
@@ -9,20 +9,154 @@ const fadeUp = {
   visible: (i: number) => ({
     opacity: 1,
     y: 0,
-    transition: { duration: 0.6, delay: i * 0.1, ease: [0.25, 0.4, 0.25, 1] },
+    transition: {
+      duration: 0.6,
+      delay: i * 0.1,
+      ease: [0.25, 0.4, 0.25, 1] as any,
+    },
   }),
 }
 
 const scaleIn = {
-  hidden: { opacity: 0, scale: 0.95 },
+  // Keep this animation free of transforms so the floating <video> (position: fixed)
+  // stays aligned to the viewport across browsers.
+  hidden: { opacity: 0 },
   visible: {
     opacity: 1,
-    scale: 1,
-    transition: { duration: 0.7, delay: 0.3, ease: [0.25, 0.4, 0.25, 1] },
+    transition: { duration: 0.7, delay: 0.3, ease: [0.25, 0.4, 0.25, 1] as any },
   },
 }
 
 export function Hero() {
+  const heroSlotRef = useRef<HTMLDivElement | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const overlayRef = useRef<HTMLDivElement | null>(null)
+
+  const ASPECT_W = 4
+  const ASPECT_H = 5
+  const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+
+  const [isFloating, setIsFloating] = useState(false)
+  const [isMuted, setIsMuted] = useState(false) // default: unmuted (autoplay may still be blocked by browsers)
+  const [overlayRect, setOverlayRect] = useState<{
+    top: number
+    left: number
+    width: number
+    height: number
+  } | null>(null)
+
+  const computeHeroRect = () => {
+    const slot = heroSlotRef.current
+    if (!slot) return null
+    const r = slot.getBoundingClientRect()
+    return { top: r.top, left: r.left, width: r.width, height: r.height }
+  }
+
+  const computeFloatingRect = () => {
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const floatingWidth = clamp(vw * 0.22, 160, 240)
+    const floatingHeight = (floatingWidth * ASPECT_H) / ASPECT_W
+
+    // Keep it out of the way on smaller screens (common for fixed mobile UI).
+    const marginBottom = vw < 640 ? 96 : 24
+    const marginRight = 24
+
+    const left = Math.max(marginRight, vw - floatingWidth - marginRight)
+    const top = Math.max(marginBottom, vh - floatingHeight - marginBottom)
+    return { top, left, width: floatingWidth, height: floatingHeight }
+  }
+
+  const syncOverlayRect = () => {
+    if (isFloating) {
+      setOverlayRect(computeFloatingRect())
+      return
+    }
+    const heroRect = computeHeroRect()
+    if (heroRect) setOverlayRect(heroRect)
+  }
+
+  useEffect(() => {
+    // Scroll detection: when the hero portrait slot leaves the viewport, switch to floating mode.
+    const slot = heroSlotRef.current
+    if (!slot) return
+
+    const obs = new IntersectionObserver(([entry]) => {
+      setIsFloating(!entry.isIntersecting)
+    }, { threshold: 0 })
+
+    obs.observe(slot)
+    return () => obs.disconnect()
+  }, [])
+
+  useLayoutEffect(() => {
+    syncOverlayRect()
+
+    const onResize = () => syncOverlayRect()
+    window.addEventListener("resize", onResize)
+    return () => window.removeEventListener("resize", onResize)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFloating])
+
+  useEffect(() => {
+    if (isFloating) return
+
+    // While the hero slot is visible, keep the overlay aligned with small scroll movements.
+    let raf = 0
+    const onScroll = () => {
+      if (raf) cancelAnimationFrame(raf)
+      raf = window.requestAnimationFrame(() => {
+        syncOverlayRect()
+      })
+    }
+
+    window.addEventListener("scroll", onScroll, { passive: true })
+    onScroll()
+    return () => {
+      if (raf) cancelAnimationFrame(raf)
+      window.removeEventListener("scroll", onScroll)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFloating])
+
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+
+    // Attempt autoplay immediately.
+    v.muted = isMuted
+    const playAttempt = async () => {
+      try {
+        await v.play()
+      } catch {
+        // If autoplay with sound is blocked, fall back to muted so the video can still start.
+        if (!v.muted) {
+          v.muted = true
+          setIsMuted(true)
+        }
+      }
+    }
+    playAttempt()
+  }, [])
+
+  const toggleMute = async () => {
+    const v = videoRef.current
+    if (!v) return
+
+    const nextMuted = !isMuted
+    setIsMuted(nextMuted)
+    v.muted = nextMuted
+
+    // If the user unmutes, ensure playback continues.
+    if (!nextMuted) {
+      try {
+        await v.play()
+      } catch {
+        // If playback is blocked again, the user can click the button to retry.
+      }
+    }
+  }
+
   return (
     <section
       id="top"
@@ -120,19 +254,51 @@ export function Hero() {
           variants={scaleIn}
           className="md:col-span-5"
         >
-          <div className="relative mx-auto aspect-[4/5] w-full max-w-md overflow-hidden rounded-2xl border border-border bg-muted transition-transform duration-500 hover:scale-[1.02]">
-            <Image
-              src="/portrait.png"
-              alt="Portrait of George Devid John"
-              fill
-              priority
-              sizes="(min-width: 768px) 40vw, 90vw"
-              className="object-cover"
-            />
+          <div ref={heroSlotRef} className="relative mx-auto aspect-[4/5] w-full max-w-md">
+            {/* Ref is attached to the actual aspect-ratio box so bounding rect stays correct on scroll. */}
+
             <div
-              aria-hidden
-              className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-foreground/5"
-            />
+              ref={overlayRef}
+              style={
+                overlayRect
+                  ? {
+                      top: overlayRect.top,
+                      left: overlayRect.left,
+                      width: overlayRect.width,
+                      height: overlayRect.height,
+                      transition:
+                        "top 500ms ease, left 500ms ease, width 500ms ease, height 500ms ease, opacity 200ms ease",
+                      willChange: "top, left, width, height",
+                    }
+                  : undefined
+              }
+              className={[
+                "fixed z-50 overflow-hidden",
+                // Hide until we have a computed rect to place it correctly.
+                overlayRect ? "opacity-100" : "opacity-0 pointer-events-none",
+              ].join(" ")}
+            >
+              <video
+                ref={videoRef}
+                src="/output.webm"
+                autoPlay
+                loop
+                muted={isMuted}
+                playsInline
+                preload="metadata"
+                className="h-full w-full object-cover"
+                aria-label="Portrait video of George Devid John"
+              />
+
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={isMuted ? "Unmute audio" : "Mute audio"}
+                className="absolute left-3 top-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-background/70 text-foreground shadow backdrop-blur-sm transition-transform duration-150 hover:scale-105"
+              >
+                {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
 
           <motion.div
@@ -142,11 +308,11 @@ export function Hero() {
             variants={fadeUp}
             className="mt-6 flex items-center justify-between text-xs text-muted-foreground"
           >
-            <span className="font-mono">/ portrait — 2026</span>
-            <span className="font-mono">TOR · 43.65°N</span>
+            
           </motion.div>
         </motion.div>
       </div>
+
     </section>
   )
 }
