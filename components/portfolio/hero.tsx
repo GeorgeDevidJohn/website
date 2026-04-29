@@ -55,11 +55,22 @@ export function Hero() {
   const computeFloatingRect = () => {
     const vw = window.innerWidth
     const vh = window.innerHeight
-    const floatingWidth = clamp(vw * 0.22, 160, 240)
-    const floatingHeight = (floatingWidth * ASPECT_H) / ASPECT_W
+    // Make the mini-player a bit larger while keeping it responsive.
+    // Aspect ratio is 4:5 (width:height).
+    const baseWidth = vw < 640 ? vw * 0.35 : vw * 0.28
+    let floatingWidth = clamp(baseWidth, 220, 340)
+    let floatingHeight = (floatingWidth * ASPECT_H) / ASPECT_W
 
-    // Keep it out of the way on smaller screens (common for fixed mobile UI).
-    const marginBottom = vw < 640 ? 96 : 24
+    // Never let the mini-player get too tall for the viewport.
+    const maxHeight = vh * 0.45
+    if (floatingHeight > maxHeight) {
+      floatingHeight = maxHeight
+      floatingWidth = (floatingHeight * ASPECT_W) / ASPECT_H
+    }
+
+    // Keep it out of the way on smaller screens (common for fixed mobile UI),
+    // but nudge slightly lower on desktop.
+    const marginBottom = vw < 640 ? 84 : 16
     const marginRight = 24
 
     const left = Math.max(marginRight, vw - floatingWidth - marginRight)
